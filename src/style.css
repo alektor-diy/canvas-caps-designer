@@ -7,7 +7,7 @@
   --ink: #272a23;
   --muted: #74796b;
   --line: #dedfd4;
-  --accent: #d7ed80;
+  --accent: #ffd000;
 }
 * {
   box-sizing: border-box;
@@ -39,8 +39,8 @@ button {
     box-shadow 0.18s;
 }
 button:hover:not(:disabled) {
-  background: #eff1e3;
-  border-color: #a3ad88;
+  background: #f4f0e4;
+  border-color: #afa58c;
   transform: translateY(-1px);
 }
 button:active:not(:disabled) {
@@ -53,12 +53,12 @@ button:disabled {
 button:focus-visible,
 summary:focus-visible,
 a:focus-visible {
-  outline: 2px solid #6e812d;
+  outline: 2px solid #705600;
   outline-offset: 4px;
 }
 input:focus-visible,
 select:focus-visible {
-  outline: 2px solid #9cba4a;
+  outline: 2px solid #846500;
   outline-offset: 2px;
 }
 .icon {
@@ -151,8 +151,8 @@ select:focus-visible {
   pointer-events: none;
 }
 .marquee-box {
-  fill: #9cb64922;
-  stroke: #748e34;
+  fill: #ffd00022;
+  stroke: #846500;
   stroke-width: 1;
   stroke-dasharray: 5 3;
   vector-effect: non-scaling-stroke;
@@ -173,8 +173,8 @@ select:focus-visible {
   stroke-linejoin: round;
 }
 .key-selected .key-top {
-  fill: #eaf0d5;
-  stroke: #b6c989;
+  fill: #fff3bd;
+  stroke: #bb9413;
 }
 .iso-key-icon {
   display: block;
@@ -241,9 +241,9 @@ select:focus-visible {
   color: #444b37;
 }
 .artwork-slots button.current {
-  background: #e7edce;
-  border-color: #687b21;
-  color: #35441c;
+  background: #fff3bd;
+  border-color: #795b00;
+  color: #4b3900;
 }
 .artwork-slots small {
   font-size: 10px;
@@ -268,7 +268,7 @@ select:focus-visible {
 .share-copy {
   margin: 20px 0 0;
   padding: 14px;
-  background: #e7edcf;
+  background: #fff6d6;
   border-radius: 8px;
   white-space: pre-wrap;
   font-size: 12px;
@@ -284,7 +284,7 @@ select:focus-visible {
   font-size: 12px;
 }
 .share-link:hover {
-  background: #414b2c;
+  background: #37332a;
 }
 .share-dialog > div {
   flex-wrap: wrap;
@@ -427,7 +427,7 @@ button {
   border-color: var(--ink);
 }
 .primary:hover:not(:disabled) {
-  background: #454e36;
+  background: #3c382d;
 }
 .primary .icon {
   color: var(--accent);
@@ -446,7 +446,7 @@ button {
   border-bottom: 3px solid transparent;
 }
 .workflow button.current {
-  border-bottom-color: #74863d;
+  border-bottom-color: var(--accent);
 }
 .workflow i {
   font-style: normal;
@@ -610,7 +610,7 @@ kbd {
   gap: 6px;
 }
 .toggle-field input {
-  accent-color: #546433;
+  accent-color: #795b00;
   margin: 2px 0;
 }
 .production-guide p {
@@ -798,7 +798,7 @@ footer.has-warning {
     background: transparent;
   }
   .panel-switch button[aria-pressed="true"] {
-    background: #e7edce;
+    background: #fff3bd;
   }
   .reviewing .panel-switch,
   .workspace[data-panel="tools"] .right,

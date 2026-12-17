@@ -8,7 +8,7 @@ const extMime:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'imag
 function Icon({name}:{name:string}){const paths:Record<string,React.ReactNode>={plus:<path d="M12 5v14M5 12h14"/>,arrow:<path d="M5 12h14m-6-6 6 6-6 6"/>,upload:<><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></>,save:<><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></>,folder:<path d="M3 7V5h7l2 3h9v12H3Z"/>,eye:<><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>,key:<><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 13h4"/></>,undo:<path d="m8 4-5 5 5 5M3 9h10a7 7 0 0 1 7 7v3"/>,redo:<path d="m16 4 5 5-5 5m5-5H11a7 7 0 0 0-7 7v3"/>,fit:<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/>};return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]??paths.key}</svg>}
 function KeySilhouette({type}:{type:KeyType}){if(type==='ISO Enter')return <svg className="iso-key-icon" viewBox="0 0 30 38" fill="none" aria-hidden="true"><path d="M3 3H27V35H7V19H3Z" fill="#e8ecda" stroke="#aeb69b" strokeLinejoin="round"/><path d="M7 7H23V31H11V15H7Z" fill="#f7f9ee" stroke="#d0d8bd" strokeLinejoin="round"/></svg>;return <span className="key-silhouette" style={{width:24*parseFloat(type)}} aria-hidden="true"/>}
 
-function KeyboardStudy(){return <svg className="keyboard-study" viewBox="0 0 520 190" fill="none" aria-hidden="true"><defs><linearGradient id="study-paper" x2="1" y2="1"><stop stopColor="#faf9f5"/><stop offset="1" stopColor="#e6e4d9"/></linearGradient></defs><rect x="6" y="14" width="506" height="168" rx="15" fill="#d3d1c5"/><rect x="6" y="6" width="506" height="168" rx="15" fill="url(#study-paper)" stroke="#aaa99c"/>{Array.from({length:4},(_,r)=>Array.from({length:14},(_,c)=><g key={`${r}-${c}`}><rect x={18+c*34.5} y={18+r*34.5} width="30" height="30" rx="5" fill={r===0&&c===0?'#d8ec6a':c>10?'#deded4':'#f9f8f1'} stroke="#bbbcb0"/><path d={`M ${24+c*34.5} ${24+r*34.5} h 18 v 13 h -18 Z`} stroke="#e0e0d5" strokeWidth=".6"/>{r===0&&c===0&&<path d="m29 30 6-6m-6 0h6v6" stroke="#34372a"/>}</g>))}<rect x="155" y="156" width="205" height="6" rx="3" fill="#bcbeb0"/></svg>}
+function KeyboardStudy(){return <svg className="keyboard-study" viewBox="0 0 520 190" fill="none" aria-hidden="true"><defs><linearGradient id="study-paper" x2="1" y2="1"><stop stopColor="#faf9f5"/><stop offset="1" stopColor="#e6e4d9"/></linearGradient></defs><rect x="6" y="14" width="506" height="168" rx="15" fill="#d3d1c5"/><rect x="6" y="6" width="506" height="168" rx="15" fill="url(#study-paper)" stroke="#aaa99c"/>{Array.from({length:4},(_,r)=>Array.from({length:14},(_,c)=><g key={`${r}-${c}`}><rect x={18+c*34.5} y={18+r*34.5} width="30" height="30" rx="5" fill={r===0&&c===0?'var(--accent)':c>10?'#deded4':'#f9f8f1'} stroke="#bbbcb0"/><path d={`M ${24+c*34.5} ${24+r*34.5} h 18 v 13 h -18 Z`} stroke="#e0e0d5" strokeWidth=".6"/>{r===0&&c===0&&<path d="m29 30 6-6m-6 0h6v6" stroke="#34372a"/>}</g>))}<rect x="155" y="156" width="205" height="6" rx="3" fill="#bcbeb0"/></svg>}
 export default function App(){
   const [saveWarning, setSaveWarning] = useState<{
     warnings: ResolutionWarning[];
@@ -888,7 +888,7 @@ export default function App(){
           fill="transparent"
           stroke={
             slot === activeArt && selected === 'artwork' && !preview && activeTarget === 'artwork'
-              ? '#687b21'
+              ? '#795b00'
               : 'transparent'
           }
           strokeWidth=".6"
@@ -901,7 +901,7 @@ export default function App(){
               y1={art.yMm}
               x2={art.xMm + art.widthMm / 2}
               y2={art.yMm - 8}
-              stroke="#687b21"
+              stroke="#795b00"
               strokeWidth=".5"
             />
             <circle
@@ -909,7 +909,7 @@ export default function App(){
               cy={art.yMm - 8}
               r="2"
               fill="#fff"
-              stroke="#687b21"
+              stroke="#795b00"
               strokeWidth=".7"
               onPointerDown={(e) => onPointerDown(e, 'art-rotate', slot)}
               style={{ cursor: 'grab' }}
@@ -926,7 +926,7 @@ export default function App(){
                 cy={y}
                 r="2"
                 fill="#fff"
-                stroke="#687b21"
+                stroke="#795b00"
                 strokeWidth=".7"
                 onPointerDown={(e) => onPointerDown(e, `art-resize-${i}`, slot)}
                 style={{ cursor: 'nwse-resize' }}
@@ -1320,8 +1320,8 @@ export default function App(){
                       <path
                         className="key-body"
                         d={keyPath({ ...k, rotation: 0 }, design.layout.unitMm)}
-                        fill={preview ? 'none' : selectedIds.includes(k.id) ? '#dce7b7' : '#e7ebdb'}
-                        stroke={preview ? '#20272c' : selectedIds.includes(k.id) ? '#687b21' : '#9a9d89'}
+                        fill={preview ? 'none' : selectedIds.includes(k.id) ? '#ffec98' : '#e7ebdb'}
+                        stroke={preview ? '#20272c' : selectedIds.includes(k.id) ? '#795b00' : '#9a9d89'}
                         strokeWidth={preview ? '2.8' : selectedIds.includes(k.id) ? '.8' : '.55'}
                         vectorEffect="non-scaling-stroke"
                       />
