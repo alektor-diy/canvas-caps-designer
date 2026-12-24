@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import JSZip from 'jszip';
-import { MAX_CCAP_BYTES, readArtworkFile, readCcap, writeCcap } from './ccap';
-import { MAX_KEYS, newDesign, validateDesign } from './model';
+import { encodeProject, MAX_CCAP_BYTES, readArtworkFile, readCcap, writeCcap } from './ccap';
+import { MAX_PROJECT_NAME, MAX_ROTATION, MAX_DISTANCE_MM, recoverDesign, validArtworkGeometry, validRotation, MAX_KEYS, newDesign, validateDesign } from './model';
 
 const png = Uint8Array.from(atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aA5sAAAAASUVORK5CYII='), c => c.charCodeAt(0));
 const art = { file: 'artwork.png', xMm: 0, yMm: 0, widthMm: 40, heightMm: 20, rotation: 0 };
@@ -77,5 +77,59 @@ describe('bounded CCAP input', () => {
     new DataView(huge.buffer).setUint32(16, 50000);
     await expect(readArtworkFile(blob(huge), 'test.png')).rejects.toThrow('解像度');
     await expect(readCcap(blob(await makeZip({'project.json':JSON.stringify({...newDesign(),artwork:art}),'artwork.png':huge})))).rejects.toThrow('解像度');
+  });
+});
+
+describe('editor, autosave and file limits', () => {
+  it('keeps exact boundaries through export and reload', async () => {
+    const design = {...newDesign('a'.repeat(MAX_PROJECT_NAME)), artwork: {
+      ...art, xMm:-MAX_DISTANCE_MM, widthMm:MAX_DISTANCE_MM, rotation:MAX_ROTATION,
+    }};
+    expect(validArtworkGeometry(design.artwork)).toBe(true);
+    expect(validRotation(-MAX_ROTATION)).toBe(true);
+    expect(recoverDesign(design, () => { throw Error('unexpected repair'); })).toBe(design);
+    expect(JSON.parse(await encodeProject(design).text())).toEqual(design);
+    const file = await writeCcap(design, [blob(png), null], blob(png));
+    expect((await readCcap(file)).design).toEqual(design);
+  });
+  it('rejects over-limit values before autosave or export', async () => {
+    expect(validRotation(MAX_ROTATION + 1)).toBe(false);
+    for (const field of ['widthMm','heightMm','xMm','yMm','rotation']) {
+      const artwork = {...art, [field]:field === 'rotation' ? MAX_ROTATION + 1 : MAX_DISTANCE_MM + 1};
+      expect(validArtworkGeometry(artwork)).toBe(false);
+      expect(() => encodeProject({...newDesign(), artwork})).toThrow();
+    }
+    const design = newDesign('a'.repeat(MAX_PROJECT_NAME + 1));
+    expect(() => encodeProject(design)).toThrow();
+    await expect(writeCcap(design, [], blob(png))).rejects.toThrow();
+  });
+  it('only repairs a confirmed copy, preserving the original and the aspect ratio', () => {
+    const design = {...newDesign('a'.repeat(1023) + '😀'), artwork:null,
+      artwork2:{...art, widthMm:20000, heightMm:12000, xMm:-10001, rotation:360090}};
+    const original = structuredClone(design);
+    expect(() => recoverDesign(design, () => false)).toThrow('キャンセル');
+    const restored = recoverDesign(design, changes => changes.length === 4);
+    expect(design).toEqual(original);
+    expect(restored.project.name).toBe('a'.repeat(1023));
+    expect(restored.artwork2).toMatchObject({widthMm:10000,heightMm:6000,xMm:-10000,rotation:90});
+    expect(() => encodeProject(restored)).not.toThrow();
+  });
+  it('keeps strict import by default and permits a confirmed legacy CCAP recovery', async () => {
+    const old = newDesign('b'.repeat(1025));
+    const file = blob(await makeZip({'project.json':JSON.stringify(old)}));
+    await expect(readCcap(file)).rejects.toThrow();
+    await expect(readCcap(file, () => false)).rejects.toThrow('キャンセル');
+    const {design} = await readCcap(file, () => true);
+    expect(design.project.name).toHaveLength(1024);
+    expect((await readCcap(await writeCcap(design, [], blob(png)))).design).toEqual(design);
+  });
+  it('does not repair malformed image paths, unsupported versions, or invalid dimensions', () => {
+    let prompted = false;
+    const long = newDesign('c'.repeat(1025));
+    for (const bad of [{...long,formatVersion:2},{...long,artwork:{...art,file:'../x.png'}},
+      {...long,artwork:{...art,widthMm:-1}}]) {
+      expect(() => recoverDesign(bad, () => { prompted = true; return true; })).toThrow();
+    }
+    expect(prompted).toBe(false);
   });
 });

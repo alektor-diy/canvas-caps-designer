@@ -1,9 +1,23 @@
-import { readCcap, readArtworkFile, writeCcap } from './ccap';
+import { MAX_PROJECT_NAME, MAX_DISTANCE_MM, MAX_ROTATION, recoverDesign, validArtworkGeometry, validRotation } from './model';
+import { encodeProject, readCcap, readArtworkFile, writeCcap } from './ccap';
 import {checkSaveResolution,ResolutionWarning,SaveWarningDialog} from './save-warning';
 import {ShareDialog} from './share';
-import React,{useEffect,useRef,useState}from'react';import{Artwork,ArtworkMoveSnap,artworkCorners,moveArtworkWithSnap,ArtworkSlot,artworkOrder,artworkSlots,setArtwork,Design,Key,KeyType,KEY_TYPES,UNIT_MM,PITCHES,changePitch,manufacturingSizeGuide,WORK_AREA_WIDTH_U,WORK_AREA_HEIGHT_U,bounds,canPlace,keyCenter,keyTransform,KeyCornerSnap,moveKeysWithSnap,clampKeyGroupDelta,effectivePpi,manufacturableSize,newDesign,nextKeyPosition,keyPath,resizeArtworkWithSnap,snapMm,validateDesign}from'./model';import templates from'./templates.json';import {createPreviewPng,PreviewScene} from './preview';
+import React,{useEffect,useRef,useState}from'react';import{Artwork,ArtworkMoveSnap,artworkCorners,moveArtworkWithSnap,ArtworkSlot,artworkOrder,artworkSlots,setArtwork,Design,Key,KeyType,KEY_TYPES,UNIT_MM,PITCHES,changePitch,manufacturingSizeGuide,WORK_AREA_WIDTH_U,WORK_AREA_HEIGHT_U,bounds,canPlace,keyCenter,keyTransform,KeyCornerSnap,moveKeysWithSnap,clampKeyGroupDelta,effectivePpi,manufacturableSize,newDesign,nextKeyPosition,keyPath,resizeArtworkWithSnap,snapMm}from'./model';import templates from'./templates.json';import {createPreviewPng,PreviewScene} from './preview';
 const uid=()=>crypto.randomUUID();const dbOpen=()=>new Promise<IDBDatabase>((res,rej)=>{const r=indexedDB.open('canvas-caps-designer',1);r.onupgradeneeded=()=>r.result.createObjectStore('autosave');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
-async function dbSet(v:unknown){const d=await dbOpen();await new Promise<void>((r,j)=>{const t=d.transaction('autosave','readwrite');t.objectStore('autosave').put(v,'current');t.oncomplete=()=>r();t.onerror=()=>j(t.error)});d.close()}
+async function dbSet(value: unknown, key: IDBValidKey = 'current') {
+  const db = await dbOpen();
+  try {
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction('autosave', 'readwrite');
+      tx.objectStore('autosave').put(value, key);
+      tx.oncomplete = () => resolve();
+      tx.onabort = () => reject(tx.error);
+    });
+  } finally { db.close(); }
+}
+function approveRepair(changes: string[]) {
+  return confirm(['次の調整を行ったコピーを開きますか？ 元データは保持します。', ...changes].join('\n'));
+}
 async function dbGet():Promise<any>{const d=await dbOpen();const v=await new Promise((r,j)=>{const t=d.transaction('autosave');const q=t.objectStore('autosave').get('current');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});d.close();return v}
 const extMime:Record<string,string>={png:'image/png',jpg:'image/jpeg',jpeg:'image/jpeg',webp:'image/webp'};
 function Icon({name}:{name:string}){const paths:Record<string,React.ReactNode>={plus:<path d="M12 5v14M5 12h14"/>,arrow:<path d="M5 12h14m-6-6 6 6-6 6"/>,upload:<><path d="M12 16V4m-5 5 5-5 5 5M4 16v4h16v-4"/></>,save:<><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></>,folder:<path d="M3 7V5h7l2 3h9v12H3Z"/>,eye:<><path d="M2 12s4-7 10-7 10 7 10 7-4 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></>,key:<><rect x="4" y="4" width="16" height="16" rx="4"/><path d="M8 9h8M8 13h4"/></>,undo:<path d="m8 4-5 5 5 5M3 9h10a7 7 0 0 1 7 7v3"/>,redo:<path d="m16 4 5 5-5 5m5-5H11a7 7 0 0 0-7 7v3"/>,fit:<path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/>};return <svg className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]??paths.key}</svg>}
@@ -51,6 +65,8 @@ export default function App(){
     }),
     [error, setError] = useState(''),
     [autosaved, setAutosaved] = useState(''),
+    [storageReady, setStorageReady] = useState(false),
+    [saveError, setSaveError] = useState(''),
     [recovery, setRecovery] = useState<any>(null),
     [hist, setHist] = useState<Design[]>([]),
     [future, setFuture] = useState<Design[]>([]),
@@ -75,9 +91,15 @@ export default function App(){
     setSelectedIds([]);
   };
   useEffect(() => {
-    dbGet()
-      .then((v) => v && setRecovery(v))
-      .catch(() => {});
+    let cancelled = false;
+    dbGet().then((value) => {
+      if (cancelled) return;
+      if (value) setRecovery(value);
+      setStorageReady(true);
+    }).catch(() => {
+      if (!cancelled) setSaveError('前回の作業を読み取れないため、自動保存を停止しました。CCAPで保存してください。');
+    });
+    return () => { cancelled = true; };
   }, []);
   useEffect(() => {
     const el = svg.current;
@@ -155,22 +177,32 @@ export default function App(){
     };
   }, [blobs]);
   useEffect(() => {
-    if (!design || drag.current || recovery) return;
-    const t = setTimeout(() => {
-      dbSet({ design, blobs, updatedAt: new Date().toISOString() })
-        .then(() =>
-          setAutosaved(
-            new Date().toLocaleTimeString('ja-JP', {
-              timeZone: 'Asia/Tokyo',
-              hour: '2-digit',
-              minute: '2-digit',
-            }),
-          ),
-        )
-        .catch(() => {});
+    if (!storageReady || recovery || drag.current) return;
+    let cancelled = false;
+    setAutosaved('');
+    const t = setTimeout(async () => {
+      try {
+        encodeProject(design);
+        await dbSet({ design, blobs, updatedAt: new Date().toISOString() });
+        if (cancelled) return;
+        setSaveError('');
+        setAutosaved(new Date().toLocaleTimeString('ja-JP', {
+          timeZone: 'Asia/Tokyo', hour: '2-digit', minute: '2-digit',
+        }));
+      } catch (e) {
+        if (!cancelled) setSaveError('自動保存できませんでした。' + (e instanceof Error ? e.message : 'CCAPで保存してください。'));
+      }
     }, 1000);
-    return () => clearTimeout(t);
-  }, [design, blobs, recovery]);
+    return () => { cancelled = true; clearTimeout(t); };
+  }, [design, blobs, recovery, storageReady]);
+  const changeArtwork = (slot: ArtworkSlot, next: Artwork) => {
+    if (!validArtworkGeometry(next)) {
+      setError(`画像の位置と寸法は ±${MAX_DISTANCE_MM} mm 以内、幅・高さは正の値、回転は ±${MAX_ROTATION}° 以内にしてください。`);
+      return;
+    }
+    setError('');
+    setDesign((d) => setArtwork(d, slot, next));
+  };
   const change = (fn: (d: Design) => Design) => {
     setHist((h) => [...h.slice(-79), design]);
     setHistBlob((h) => [...h.slice(-79), blobs]);
@@ -213,7 +245,7 @@ export default function App(){
       a = { ...art, [field]: n };
     if (field === 'widthMm') a.heightMm = (n * art.heightMm) / art.widthMm;
     if (field === 'heightMm') a.widthMm = (n * art.widthMm) / art.heightMm;
-    setDesign((d) => setArtwork(d, activeArt, a));
+    changeArtwork(activeArt, a);
   };
   const choosePhase = (phase: 'keys' | 'artwork' | 'preview') => {
     setKeyGuide(null);
@@ -454,7 +486,7 @@ export default function App(){
       );
       q.snap = result.snap;
       setSnapGuides(result.snap ? { slot: q.slot, corners: result.snap } : null);
-      setDesign((d) => setArtwork(d, q.slot, result.artwork));
+      changeArtwork(q.slot, result.artwork);
       return;
     }
     if (q.node.startsWith('art-resize-') && q.art) {
@@ -463,7 +495,7 @@ export default function App(){
       setSnapGuides(
         result.snap ? { slot: q.slot, corners: { [result.snap.axis]: result.snap.corner } } : null,
       );
-      setDesign((d) => setArtwork(d, q.slot, result.artwork));
+      changeArtwork(q.slot, result.artwork);
       return;
     }
     if (q.node === 'art-rotate' && q.art) {
@@ -471,7 +503,7 @@ export default function App(){
         (Math.atan2(w.y - (q.art.yMm + q.art.heightMm / 2), w.x - (q.art.xMm + q.art.widthMm / 2)) *
           180) /
         Math.PI;
-      setDesign((d) => setArtwork(d, q.slot, { ...q.art, rotation: q.art.rotation + angle - q.angle }));
+      changeArtwork(q.slot, { ...q.art, rotation: q.art.rotation + angle - q.angle });
       return;
     }
     if (q.node === 'keys' || q.orig) {
@@ -629,6 +661,7 @@ export default function App(){
     try {
       const snapshot = structuredClone(design),
         artwork = [...blobs];
+      encodeProject(snapshot);
       const warnings = await checkSaveResolution(snapshot, artwork);
       if (warnings.length) {
         prompted = true;
@@ -663,7 +696,7 @@ export default function App(){
   const open = async (f?: File) => {
     if (!f) return;
     try {
-      const { design: d, images } = await readCcap(f);
+      const { design: d, images } = await readCcap(f, approveRepair);
       // Validate decoded raster images before changing the current project.
       for (const image of images) {
         if (!image) continue;
@@ -697,7 +730,12 @@ export default function App(){
   });
   const applyPitch = (pitch: number) => {
     if (pitch === unitMm || drag.current) return;
-    change((d) => changePitch(d, pitch));
+    const next = changePitch(design, pitch);
+    if (artworkSlots(next).some(a => a && !validArtworkGeometry(a))) {
+      setError('ピッチ変更後の画像サイズまたは位置が上限を超えます。先に画像を調整してください。');
+      return;
+    }
+    change(() => next);
     setViewport((v) => scaleViewport(v, pitch / unitMm));
     setPastePreview(null);
     setMarquee(null);
@@ -937,11 +975,15 @@ export default function App(){
           <input
             className="project-name"
             aria-label="プロジェクト名"
+            maxLength={MAX_PROJECT_NAME}
             value={design.project.name}
-            onChange={(e) => change((d) => ({ ...d, project: { ...d.project, name: e.target.value } }))}
+            onChange={(e) => {
+              const name = e.target.value;
+              if (name.length <= MAX_PROJECT_NAME) change((d) => ({ ...d, project: { ...d.project, name } }));
+            }}
           />
           <small title="作業内容はこのブラウザに保存されます">
-            {autosaved ? `自動保存済み ${autosaved}` : '自動保存待機中'}
+            {saveError ? <span role="alert">{saveError}</span> : autosaved ? `自動保存済み ${autosaved}` : '自動保存待機中'}
           </small>
         </div>
         <div className="actions">
@@ -1628,14 +1670,14 @@ export default function App(){
                       k = { ...selectedKey, rotation };
                     if (
                       e.currentTarget.value.trim() &&
-                      Number.isFinite(rotation) &&
+                      validRotation(rotation) &&
                       canPlace(k, design.keys, design.layout.unitMm)
                     ) {
                       if (rotation !== selectedKey.rotation) patchKey(k.id, { rotation });
                       setError('');
                     } else {
                       e.currentTarget.value = String(selectedKey.rotation);
-                      setError('回転後のキーが他のキーと重なるか、作業領域をはみ出します');
+                      setError(validRotation(rotation) ? '回転後のキーが他のキーと重なるか、作業領域をはみ出します' : `回転は ±${MAX_ROTATION}° 以内にしてください。`);
                     }
                   }}
                 />
@@ -1795,22 +1837,27 @@ export default function App(){
               <button
                 onClick={async () => {
                   try {
-                    validateDesign(recovery.design);
+                    const restored = recoverDesign(recovery.design, approveRepair);
+                    encodeProject(restored);
                     const saved = recovery.blobs ?? [recovery.blob ?? null, null];
                     if (!Array.isArray(saved) || saved.length > 2) throw Error('自動保存データが不正です');
-                    const images = await Promise.all(artworkSlots(recovery.design).map(async (art, i) => {
+                    const images = await Promise.all(artworkSlots(restored).map(async (art, i) => {
                       if (!art) return null;
                       const image = saved[i];
                       if (!(image instanceof Blob)) throw Error('自動保存の画像がありません');
                       return readArtworkFile(image, art.file);
                     }));
-                    setDesign(recovery.design);
+                    if (restored !== recovery.design) {
+                      // Keep the complete original, including both image blobs, before resuming autosave.
+                      await dbSet(recovery, ['before-limit-repair', crypto.randomUUID()]);
+                    }
+                    setDesign(restored);
                     setPreview(false);
-                    setViewport(fitKeys(recovery.design.keys, recovery.design.layout.unitMm));
+                    setViewport(fitKeys(restored.keys, restored.layout.unitMm));
                     setBlobs(images);
-                    setActiveArt(recovery.design.artwork2 && !recovery.design.artwork ? 1 : 0);
-                    setActiveTarget(artworkSlots(recovery.design).some(Boolean) ? 'artwork' : 'keys');
-                    setSelected(artworkSlots(recovery.design).some(Boolean) ? 'artwork' : null);
+                    setActiveArt(restored.artwork2 && !restored.artwork ? 1 : 0);
+                    setActiveTarget(artworkSlots(restored).some(Boolean) ? 'artwork' : 'keys');
+                    setSelected(artworkSlots(restored).some(Boolean) ? 'artwork' : null);
                     setError('');
                     setRecovery(null);
                   } catch (e) {
@@ -1823,6 +1870,7 @@ export default function App(){
               </button>
               <button
                 onClick={() => {
+                  if (!confirm('前回の作業を破棄して新規作成しますか？')) return;
                   setDesign(newDesign());
                   setViewport(viewFrame(frame(UNIT_MM), 1));
                   setPreview(false);

@@ -1,4 +1,4 @@
-import { artworkSlots, Design, isSafeArtworkName, validateDesign } from './model';
+import { artworkSlots, Design, isSafeArtworkName, recoverDesign, validateDesign } from './model';
 
 const MIB = 1024 * 1024;
 export const MAX_CCAP_BYTES = 64 * MIB;
@@ -176,13 +176,12 @@ export async function readArtworkFile(file: Blob, name: string): Promise<Blob> {
   return checkedImage(new Uint8Array(await file.arrayBuffer()), mime);
 }
 
-export async function readCcap(file: Blob): Promise<{ design: Design; images: (Blob | null)[] }> {
+export async function readCcap(file: Blob, approveRepair?: (changes: string[]) => boolean): Promise<{ design: Design; images: (Blob | null)[] }> {
   if (file.size < 22 || file.size > MAX_CCAP_BYTES) fail('CCAPは64 MiB以下にしてください');
   const bytes = new Uint8Array(await file.arrayBuffer());
   const entries = archiveEntries(bytes), project = entries.get('project.json');
   if (!project) fail('project.jsonがありません');
-  const design: unknown = JSON.parse(decoder.decode(await extract(bytes, project)));
-  validateDesign(design);
+  const design = recoverDesign(JSON.parse(decoder.decode(await extract(bytes, project))), approveRepair);
   const expected = new Set(['project.json', 'preview.png', ...artworkSlots(design).filter(a => a !== null).map(a => a.file)]);
   if ([...entries.keys()].some(name => !expected.has(name))) fail('CCAPに未対応のファイルが含まれています');
   const images: (Blob | null)[] = [];
@@ -196,13 +195,18 @@ export async function readCcap(file: Blob): Promise<{ design: Design; images: (B
 }
 
 
+export function encodeProject(design: Design): Blob {
+  validateDesign(design);
+  const project = new Blob([JSON.stringify(design, null, 2)], {type: 'application/json'});
+  if (project.size > MAX_JSON_BYTES) fail('CCAPの保存サイズが上限を超えています');
+  return project;
+}
+
 // Store-only ZIP writer for the CCAP v1 format. Keeping this separate from
 // the reader avoids shipping JSZip's unused untrusted-archive parser.
 export async function writeCcap(design: Design, images: readonly (Blob | null)[], preview: Blob): Promise<Blob> {
-  validateDesign(design);
-  const project = new Blob([JSON.stringify(design, null, 2)], {type: 'application/json'});
-  const files: [string, Blob][] = [['project.json', project]];
-  if (project.size > MAX_JSON_BYTES || preview.size > MAX_PREVIEW_BYTES) fail('CCAPの保存サイズが上限を超えています');
+  const files: [string, Blob][] = [['project.json', encodeProject(design)]];
+  if (preview.size > MAX_PREVIEW_BYTES) fail('CCAPの保存サイズが上限を超えています');
   for (const [i, art] of artworkSlots(design).entries()) {
     if (!art) continue;
     const image = images[i];

@@ -146,6 +146,14 @@ export function nextKeyPosition(type:KeyType,keys:Key[],anchorId?:string,unit=UN
 export function manufacturingSizeGuide(unit=UNIT_MM){return unit===STANDARD_UNIT_MM?'13u × 13u':'14u × 14u または 15u × 5u';}
 export function manufacturableSize(keys:Key[],unit=UNIT_MM){const b=bounds(keys,unit),w=toU(b.width,unit),h=toU(b.height,unit),epsilon=1e-7;return {ok:unit===STANDARD_UNIT_MM?w<=13+epsilon&&h<=13+epsilon:(w<=14+epsilon&&h<=14+epsilon)||(w<=15+epsilon&&h<=5+epsilon),widthU:w,heightU:h};}
 export const effectivePpi=(pixelWidth:number,widthMm:number)=>pixelWidth/(widthMm/25.4);
+export const MAX_PROJECT_NAME = 1024;
+export const MAX_DISTANCE_MM = 10_000;
+export const MAX_ROTATION = 360_000;
+export const validRotation = (n: number) => Number.isFinite(n) && Math.abs(n) <= MAX_ROTATION;
+export function validArtworkGeometry(a: Artwork) {
+  return [a.xMm, a.yMm, a.widthMm, a.heightMm].every(n => Number.isFinite(n) && Math.abs(n) <= MAX_DISTANCE_MM) &&
+    a.widthMm > 0 && a.heightMm > 0 && validRotation(a.rotation);
+}
 export const MAX_KEYS = WORK_AREA_WIDTH_U * WORK_AREA_HEIGHT_U;
 export const isSafeArtworkName = (name: string) =>
   /^[A-Za-z0-9][A-Za-z0-9._-]{0,115}\.(png|jpe?g|webp)$/i.test(name) &&
@@ -155,7 +163,7 @@ export function validateDesign(v: unknown): asserts v is Design {
   const d = v as Partial<Design>;
   if (d.formatVersion !== 1) throw Error('非対応のformatVersionです');
   const boundedText = (s: unknown, length: number): s is string => typeof s === 'string' && s.length <= length;
-  if (!d.project || !boundedText(d.project.name, 1024) || !boundedText(d.project.createdAt, 64) ||
+  if (!d.project || !boundedText(d.project.name, MAX_PROJECT_NAME) || !boundedText(d.project.createdAt, 64) ||
       !boundedText(d.project.modifiedAt, 64) || !d.layout || !PITCHES.some(p => p === d.layout!.unitMm) ||
       !Array.isArray(d.keys) || d.keys.length > MAX_KEYS || !Object.prototype.hasOwnProperty.call(d, 'artwork'))
     throw Error('CCAPの必須データが不正または上限を超えています');
@@ -166,7 +174,7 @@ export function validateDesign(v: unknown): asserts v is Design {
   for (let i = 0; i < d.keys.length; i++) {
     const k = d.keys[i];
     if (!k || typeof k.id !== 'string' || !validId.test(k.id) || ids.has(k.id) || !KEY_TYPES.includes(k.type) ||
-        !finiteBound(k.xMm, 10000) || !finiteBound(k.yMm, 10000) || !finiteBound(k.rotation, 360000) ||
+        !finiteBound(k.xMm, MAX_DISTANCE_MM) || !finiteBound(k.yMm, MAX_DISTANCE_MM) || !validRotation(k.rotation) ||
         !canPlace(k, d.keys.slice(0, i), unit)) throw Error('CCAPのキー情報が不正です');
     ids.add(k.id);
   }
@@ -174,8 +182,52 @@ export function validateDesign(v: unknown): asserts v is Design {
   for (const a of [d.artwork, d.artwork2 ?? null]) {
     if (a === null) continue;
     if (!a || typeof a.file !== 'string' || !isSafeArtworkName(a.file) ||
-        ![a.xMm, a.yMm, a.widthMm, a.heightMm].every(n => finiteBound(n, 10000)) ||
-        !finiteBound(a.rotation, 360000) || a.widthMm <= 0 || a.heightMm <= 0) throw Error('CCAPのアートワーク情報が不正です');
+        !validArtworkGeometry(a)) throw Error('CCAPのアートワーク情報が不正です');
   }
   if (d.artwork && d.artwork2 && d.artwork.file.toLowerCase() === d.artwork2.file.toLowerCase()) throw Error('CCAPの画像ファイル名が重複しています');
+}
+
+// Only a confirmed, fully validated copy may leave recovery. Never mutate the original.
+export function recoverDesign(value: unknown, approve?: (changes: string[]) => boolean): Design {
+  try {
+    validateDesign(value);
+    return value;
+  } catch (error) {
+    if (!approve || !value || typeof value !== 'object') throw error;
+    const d = structuredClone(value) as Design;
+    const changes: string[] = [];
+    if (typeof d.project?.name === 'string' && d.project.name.length > MAX_PROJECT_NAME) {
+      d.project.name = d.project.name.slice(0, MAX_PROJECT_NAME).replace(/[\uD800-\uDBFF]$/, '');
+      changes.push('プロジェクト名を上限内に短縮');
+    }
+    function adjustRotation(item: Key | Artwork, label: string) {
+      if (Number.isFinite(item?.rotation) && !validRotation(item.rotation)) {
+        item.rotation %= 360;
+        changes.push(label + 'の回転を同じ向きの角度に換算');
+      }
+    }
+    if (!Array.isArray(d.keys) || d.keys.length > MAX_KEYS) throw error;
+    for (const key of d.keys) adjustRotation(key, 'キー');
+    for (const [i, a] of artworkSlots(d).entries()) {
+      if (!a || ![a.xMm, a.yMm, a.widthMm, a.heightMm].every(Number.isFinite)) continue;
+      const label = '画像' + (i + 1);
+      adjustRotation(a, label);
+      if (Math.abs(a.xMm) > MAX_DISTANCE_MM || Math.abs(a.yMm) > MAX_DISTANCE_MM) {
+        const clamp = (v: number) => Math.max(-MAX_DISTANCE_MM, Math.min(MAX_DISTANCE_MM, v));
+        a.xMm = clamp(a.xMm);
+        a.yMm = clamp(a.yMm);
+        changes.push(label + 'の位置を上限内に調整');
+      }
+      const edge = Math.max(a.widthMm, a.heightMm);
+      if (edge > MAX_DISTANCE_MM) {
+        a.widthMm = (a.widthMm / edge) * MAX_DISTANCE_MM;
+        a.heightMm = (a.heightMm / edge) * MAX_DISTANCE_MM;
+        changes.push(label + 'を縦横比を維持して縮小');
+      }
+    }
+    if (!changes.length) throw error;
+    validateDesign(d);
+    if (!approve([...new Set(changes)])) throw Error('復旧をキャンセルしました。元データは変更されていません。');
+    return d;
+  }
 }
