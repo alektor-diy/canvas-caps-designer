@@ -146,4 +146,36 @@ export function nextKeyPosition(type:KeyType,keys:Key[],anchorId?:string,unit=UN
 export function manufacturingSizeGuide(unit=UNIT_MM){return unit===STANDARD_UNIT_MM?'13u × 13u':'14u × 14u または 15u × 5u';}
 export function manufacturableSize(keys:Key[],unit=UNIT_MM){const b=bounds(keys,unit),w=toU(b.width,unit),h=toU(b.height,unit),epsilon=1e-7;return {ok:unit===STANDARD_UNIT_MM?w<=13+epsilon&&h<=13+epsilon:(w<=14+epsilon&&h<=14+epsilon)||(w<=15+epsilon&&h<=5+epsilon),widthU:w,heightU:h};}
 export const effectivePpi=(pixelWidth:number,widthMm:number)=>pixelWidth/(widthMm/25.4);
-export function validateDesign(v:unknown): asserts v is Design { if(!v||typeof v!=='object')throw Error('CCAPのproject.jsonが不正です');const d=v as Partial<Design>; if(d.formatVersion!==1)throw Error(`非対応のformatVersionです (${String(d.formatVersion)})`); if(!d.project||typeof d.project.name!=='string'||typeof d.project.createdAt!=='string'||typeof d.project.modifiedAt!=='string'||!d.layout||!Number.isFinite(d.layout.unitMm)||d.layout.unitMm!<=0||!Array.isArray(d.keys)||!Object.prototype.hasOwnProperty.call(d,'artwork'))throw Error('CCAPの必須データが不足しています');const ids=new Set<string>(),validId=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;for(const k of d.keys){if(!k||typeof k.id!=='string'||!validId.test(k.id)||ids.has(k.id)||!KEY_TYPES.includes(k.type)||!Number.isFinite(k.xMm)||!Number.isFinite(k.yMm)||!Number.isFinite(k.rotation)||bounds([k],d.layout!.unitMm).minX < -1e-7||bounds([k],d.layout!.unitMm).minY < -1e-7||d.keys.slice(0,d.keys.indexOf(k)).some(prev=>collides(k,prev,d.layout!.unitMm)))throw Error('CCAPのキー情報が不正です');ids.add(k.id);}if(d.frontArtwork!==undefined&&d.frontArtwork!==0&&d.frontArtwork!==1)throw Error('CCAPの画像の重なり順が不正です');if(d.artwork2!==undefined&&d.artwork2!==null&&d.artwork?.file===d.artwork2.file)throw Error('CCAPの画像ファイル名が重複しています');for(const a of [d.artwork,d.artwork2??null]){if(a===null)continue;if(!a||typeof a.file!=='string'||!/[.]((png)|(jpe?g)|(webp))$/i.test(a.file)||![a.xMm,a.yMm,a.widthMm,a.heightMm,a.rotation].every(Number.isFinite)||a.widthMm<=0||a.heightMm<=0)throw Error('CCAPのアートワーク情報が不正です');}}
+export const MAX_KEYS = WORK_AREA_WIDTH_U * WORK_AREA_HEIGHT_U;
+export const isSafeArtworkName = (name: string) =>
+  /^[A-Za-z0-9][A-Za-z0-9._-]{0,115}\.(png|jpe?g|webp)$/i.test(name) &&
+  !name.includes('..') && name.toLowerCase() !== 'preview.png';
+export function validateDesign(v: unknown): asserts v is Design {
+  if (!v || typeof v !== 'object') throw Error('CCAPのproject.jsonが不正です');
+  const d = v as Partial<Design>;
+  if (d.formatVersion !== 1) throw Error('非対応のformatVersionです');
+  const boundedText = (s: unknown, length: number): s is string => typeof s === 'string' && s.length <= length;
+  if (!d.project || !boundedText(d.project.name, 1024) || !boundedText(d.project.createdAt, 64) ||
+      !boundedText(d.project.modifiedAt, 64) || !d.layout || !PITCHES.some(p => p === d.layout!.unitMm) ||
+      !Array.isArray(d.keys) || d.keys.length > MAX_KEYS || !Object.prototype.hasOwnProperty.call(d, 'artwork'))
+    throw Error('CCAPの必須データが不正または上限を超えています');
+  const ids = new Set<string>();
+  const validId = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const unit = d.layout.unitMm;
+  const finiteBound = (n: number, max: number) => Number.isFinite(n) && Math.abs(n) <= max;
+  for (let i = 0; i < d.keys.length; i++) {
+    const k = d.keys[i];
+    if (!k || typeof k.id !== 'string' || !validId.test(k.id) || ids.has(k.id) || !KEY_TYPES.includes(k.type) ||
+        !finiteBound(k.xMm, 10000) || !finiteBound(k.yMm, 10000) || !finiteBound(k.rotation, 360000) ||
+        !canPlace(k, d.keys.slice(0, i), unit)) throw Error('CCAPのキー情報が不正です');
+    ids.add(k.id);
+  }
+  if (d.frontArtwork !== undefined && d.frontArtwork !== 0 && d.frontArtwork !== 1) throw Error('CCAPの画像の重なり順が不正です');
+  for (const a of [d.artwork, d.artwork2 ?? null]) {
+    if (a === null) continue;
+    if (!a || typeof a.file !== 'string' || !isSafeArtworkName(a.file) ||
+        ![a.xMm, a.yMm, a.widthMm, a.heightMm].every(n => finiteBound(n, 10000)) ||
+        !finiteBound(a.rotation, 360000) || a.widthMm <= 0 || a.heightMm <= 0) throw Error('CCAPのアートワーク情報が不正です');
+  }
+  if (d.artwork && d.artwork2 && d.artwork.file.toLowerCase() === d.artwork2.file.toLowerCase()) throw Error('CCAPの画像ファイル名が重複しています');
+}

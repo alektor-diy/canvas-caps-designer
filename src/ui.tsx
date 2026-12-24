@@ -1,6 +1,7 @@
+import { readCcap, readArtworkFile, writeCcap } from './ccap';
 import {checkSaveResolution,ResolutionWarning,SaveWarningDialog} from './save-warning';
 import {ShareDialog} from './share';
-import React,{useEffect,useRef,useState}from'react';import JSZip from'jszip';import{Artwork,ArtworkMoveSnap,artworkCorners,moveArtworkWithSnap,ArtworkSlot,artworkOrder,artworkSlots,setArtwork,Design,Key,KeyType,KEY_TYPES,UNIT_MM,PITCHES,changePitch,manufacturingSizeGuide,WORK_AREA_WIDTH_U,WORK_AREA_HEIGHT_U,bounds,canPlace,keyCenter,keyTransform,KeyCornerSnap,moveKeysWithSnap,clampKeyGroupDelta,effectivePpi,manufacturableSize,newDesign,nextKeyPosition,keyPath,resizeArtworkWithSnap,snapMm,validateDesign}from'./model';import templates from'./templates.json';import {createPreviewPng,PreviewScene} from './preview';
+import React,{useEffect,useRef,useState}from'react';import{Artwork,ArtworkMoveSnap,artworkCorners,moveArtworkWithSnap,ArtworkSlot,artworkOrder,artworkSlots,setArtwork,Design,Key,KeyType,KEY_TYPES,UNIT_MM,PITCHES,changePitch,manufacturingSizeGuide,WORK_AREA_WIDTH_U,WORK_AREA_HEIGHT_U,bounds,canPlace,keyCenter,keyTransform,KeyCornerSnap,moveKeysWithSnap,clampKeyGroupDelta,effectivePpi,manufacturableSize,newDesign,nextKeyPosition,keyPath,resizeArtworkWithSnap,snapMm,validateDesign}from'./model';import templates from'./templates.json';import {createPreviewPng,PreviewScene} from './preview';
 const uid=()=>crypto.randomUUID();const dbOpen=()=>new Promise<IDBDatabase>((res,rej)=>{const r=indexedDB.open('canvas-caps-designer',1);r.onupgradeneeded=()=>r.result.createObjectStore('autosave');r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 async function dbSet(v:unknown){const d=await dbOpen();await new Promise<void>((r,j)=>{const t=d.transaction('autosave','readwrite');t.objectStore('autosave').put(v,'current');t.oncomplete=()=>r();t.onerror=()=>j(t.error)});d.close()}
 async function dbGet():Promise<any>{const d=await dbOpen();const v=await new Promise((r,j)=>{const t=d.transaction('autosave');const q=t.objectStore('autosave').get('current');q.onsuccess=()=>r(q.result);q.onerror=()=>j(q.error)});d.close();return v}
@@ -546,12 +547,14 @@ export default function App(){
       setError('PNG、JPEG、WebP画像を選択してください');
       return;
     }
-    const u = URL.createObjectURL(f);
+    let u = '';
     try {
+      const checked = await readArtworkFile(f, f.name);
+      u = URL.createObjectURL(checked);
       const im = new Image();
       im.src = u;
       await im.decode();
-      const b = bounds(design.keys),
+      const b = bounds(design.keys, design.layout.unitMm),
         w = (im.naturalWidth / 300) * 25.4,
         h = (im.naturalHeight / 300) * 25.4,
         other = artworkSlots(design)[slot === 0 ? 1 : 0];
@@ -566,16 +569,16 @@ export default function App(){
       if (other?.file === artwork.file)
         artwork.file = `artwork-${uid()}.${artwork.file.split('.').pop()}`;
       change((d) => setArtwork(d, slot, artwork));
-      setBlobs((bs) => bs.map((b, i) => (i === slot ? f : b)));
+      setBlobs((bs) => bs.map((b, i) => (i === slot ? checked : b)));
       setActiveArt(slot);
       setSelected('artwork');
       setSelectedIds([]);
       setPreview(false);
       setActiveTarget('artwork');
-    } catch {
-      setError('画像を読み込めませんでした');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '画像を読み込めませんでした');
     } finally {
-      URL.revokeObjectURL(u);
+      if (u) URL.revokeObjectURL(u);
     }
   };
   const share = async () => {
@@ -637,13 +640,7 @@ export default function App(){
         if (a) a.file = `artwork${i === 0 ? '' : '-2'}.${a.file.split('.').pop()!.toLowerCase()}`;
       });
       const png = await createPreviewPng(snapshot, artwork);
-      const z = new JSZip();
-      z.file('project.json', JSON.stringify(snapshot, null, 2));
-      artworkSlots(snapshot).forEach((a, i) => {
-        if (a && artwork[i]) z.file(a.file, artwork[i]!);
-      });
-      z.file('preview.png', png);
-      const out = await z.generateAsync({ type: 'blob' });
+      const out = await writeCcap(snapshot, artwork, png);
       const a = document.createElement('a'),
         downloadUrl = URL.createObjectURL(out);
       a.href = downloadUrl;
@@ -666,30 +663,14 @@ export default function App(){
   const open = async (f?: File) => {
     if (!f) return;
     try {
-      const z = await JSZip.loadAsync(f),
-        jf = z.file('project.json');
-      if (!jf) throw Error('project.jsonがありません');
-      const d = JSON.parse(await jf.async('string'));
-      validateDesign(d);
-      const images = await Promise.all(
-        artworkSlots(d).map(async (a) => {
-          if (!a) return null;
-          const af = z.file(a.file);
-          if (!af) throw Error('CCAP内部に画像がありません');
-          const ext = a.file.split('.').pop()!.toLowerCase(),
-            bytes = await af.async('uint8array'),
-            image = new Blob([bytes], { type: extMime[ext] }),
-            im = new Image(),
-            u = URL.createObjectURL(image);
-          try {
-            im.src = u;
-            await im.decode();
-            return image;
-          } finally {
-            URL.revokeObjectURL(u);
-          }
-        }),
-      );
+      const { design: d, images } = await readCcap(f);
+      // Validate decoded raster images before changing the current project.
+      for (const image of images) {
+        if (!image) continue;
+        const im = new Image(), url = URL.createObjectURL(image);
+        try { im.src = url; await im.decode(); }
+        finally { URL.revokeObjectURL(url); }
+      }
       const slot = d.artwork2 && !d.artwork ? 1 : 0;
       setDesign(d);
       setBlobs(images);
@@ -1806,20 +1787,35 @@ export default function App(){
         <div className="modal-back">
           <div className="modal" role="dialog" aria-modal="true" aria-labelledby="recovery-title">
             <h2 id="recovery-title">前回の作業データがあります</h2>
+            {error && <p role="alert">{error}</p>}
             <p>
               自動保存: {new Date(recovery.updatedAt).toLocaleString('ja-JP', { timeZone: 'Asia/Tokyo' })}
             </p>
             <div>
               <button
-                onClick={() => {
-                  setDesign(recovery.design);
-                  setPreview(false);
-                  setViewport(fitKeys(recovery.design.keys, recovery.design.layout.unitMm));
-                  setBlobs(recovery.blobs ?? [recovery.blob ?? null, null]);
-                  setActiveArt(recovery.design.artwork2 && !recovery.design.artwork ? 1 : 0);
-                  setActiveTarget(artworkSlots(recovery.design).some(Boolean) ? 'artwork' : 'keys');
-                  setSelected(artworkSlots(recovery.design).some(Boolean) ? 'artwork' : null);
-                  setRecovery(null);
+                onClick={async () => {
+                  try {
+                    validateDesign(recovery.design);
+                    const saved = recovery.blobs ?? [recovery.blob ?? null, null];
+                    if (!Array.isArray(saved) || saved.length > 2) throw Error('自動保存データが不正です');
+                    const images = await Promise.all(artworkSlots(recovery.design).map(async (art, i) => {
+                      if (!art) return null;
+                      const image = saved[i];
+                      if (!(image instanceof Blob)) throw Error('自動保存の画像がありません');
+                      return readArtworkFile(image, art.file);
+                    }));
+                    setDesign(recovery.design);
+                    setPreview(false);
+                    setViewport(fitKeys(recovery.design.keys, recovery.design.layout.unitMm));
+                    setBlobs(images);
+                    setActiveArt(recovery.design.artwork2 && !recovery.design.artwork ? 1 : 0);
+                    setActiveTarget(artworkSlots(recovery.design).some(Boolean) ? 'artwork' : 'keys');
+                    setSelected(artworkSlots(recovery.design).some(Boolean) ? 'artwork' : null);
+                    setError('');
+                    setRecovery(null);
+                  } catch (e) {
+                    setError(e instanceof Error ? e.message : '自動保存データが不正です');
+                  }
                 }}
                 className="primary"
               >

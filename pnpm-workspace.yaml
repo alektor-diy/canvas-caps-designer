@@ -1,3 +1,3 @@
-# Vite and Vitest use esbuild; its postinstall verifies the native executable.
-allowBuilds:
-  esbuild: true
+# Refuse automatic exceptions to pnpm's minimum release-age supply-chain policy.
+minimumReleaseAgeStrict: true
+storeDir: .pnpm-store
